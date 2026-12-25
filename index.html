@@ -9,8 +9,9 @@
 </head>
 <body>
 <h1>Dronepiloot 2080</h1>
-<p>Stap 1: vliegtest. Open deze pagina op je Quest en druk op START AR.</p>
+<p>Stap 2: pakketjes bezorgen. Open deze pagina op je Quest en druk op START AR.</p>
 <p>Knijp = opstijgen en sturen. Beide handen 1 seconde knijpen = landen.</p>
+<p>Vlieg tegen het oranje pakket en breng het naar het groene platform.</p>
 <p>Maak eerst je ruimte vrij. Stop bij duizeligheid.</p>
 <script type="module">
 import * as THREE from 'three';
@@ -54,6 +55,22 @@ shadow.rotation.x = -Math.PI / 2;
 const marker = mesh(new THREE.SphereGeometry(0.03), new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true }), scene);
 marker.visible = false;
 
+// Pakketje en afleverplatform
+const parcel = mesh(new THREE.BoxGeometry(0.09, 0.09, 0.09), mat(0xff8800, 0.7), scene);
+const pad = new THREE.Group(); scene.add(pad);
+mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.02, 32), mat(0x00ff66, 0.8), pad);
+mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.4), mat(0x00ff66, 1), pad, 0.16, 0.2, 0);
+let carrying = false, score = 0, time = 0, best = 0;
+function place(o, away) {
+  for (let i = 0; i < 30; i++) {
+    const a = Math.random() * Math.PI * 2, r = 0.5 + Math.random();
+    o.position.set(start.x + Math.cos(a) * r, 0.5 + Math.random() * 0.8, start.z + Math.sin(a) * r);
+    if (o.position.distanceTo(away) > 0.9) return;
+  }
+}
+function newOrder() { carrying = false; time = 0; place(parcel, drone.position); place(pad, parcel.position); }
+newOrder();
+
 // Tekstbord
 const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 128;
 const tex = new THREE.CanvasTexture(canvas);
@@ -84,7 +101,7 @@ const clock = new THREE.Clock();
 
 renderer.xr.addEventListener('sessionstart', () => {
   state = 'ground'; hold = 0; mustRelease = false; active = null;
-  drone.position.copy(start); target.copy(start); hands.forEach(h => h.userData.pinch = false);
+  drone.position.copy(start); target.copy(start); score = 0; best = 0; newOrder(); hands.forEach(h => h.userData.pinch = false);
 });
 
 renderer.setAnimationLoop(() => {
@@ -122,8 +139,21 @@ renderer.setAnimationLoop(() => {
   if (state !== 'ground') rotors.forEach((r, i) => r.rotation.y += dt * (i % 2 ? 40 : -40));
   shadow.position.set(drone.position.x, 0.004, drone.position.z);
 
+  // Bezorgen
+  if (state === 'fly') {
+    time += dt;
+    if (!carrying && drone.position.distanceTo(parcel.position) < 0.18) carrying = true;
+    else if (carrying && drone.position.distanceTo(pad.position) < 0.22) {
+      score++; best = best ? Math.min(best, time) : time; newOrder();
+    }
+  }
+  if (carrying) parcel.position.copy(drone.position).y -= 0.07;
+  else parcel.rotation.y += dt;
+
   say(state === 'ground' ? 'Knijp om op te stijgen' : state === 'landing' ? 'Landen...' :
-      hold > 0 ? 'Blijf knijpen om te landen' : 'Knijp en beweeg om te sturen');
+      hold > 0 ? 'Blijf knijpen om te landen' :
+      (carrying ? 'Naar GROEN' : 'Pak ORANJE') + ' | ' + Math.floor(time) + ' s | Bezorgd: ' + score +
+      (best ? ' | Record: ' + best.toFixed(1) : ''));
   renderer.render(scene, camera);
 });
 </script>
