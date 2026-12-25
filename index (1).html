@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dronepiloot 2080</title>
+<style>body{margin:0;background:#05070f;color:#dff;font:18px sans-serif;text-align:center;padding:40px 16px}h1{color:#4ff}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<h1>Dronepiloot 2080</h1>
+<p>Stap 1: vliegtest. Open deze pagina op je Quest en druk op START AR.</p>
+<p>Knijp = opstijgen en sturen. Beide handen 1 seconde knijpen = landen.</p>
+<p>Maak eerst je ruimte vrij. Stop bij duizeligheid.</p>
+<script type="module">
+import * as THREE from 'three';
+import { ARButton } from 'three/addons/webxr/ARButton.js';
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 50);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+renderer.domElement.style.display = 'none';
+document.body.appendChild(ARButton.createButton(renderer, {
+  requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking']
+}));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x333344, 2.5));
+
+const mat = (color, glow = 0) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: glow });
+const mesh = (geo, m, parent, x = 0, y = 0, z = 0) => {
+  const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); parent.add(o); return o;
+};
+
+// Drone
+const drone = new THREE.Group(); scene.add(drone);
+const body = new THREE.Group(); drone.add(body);
+mesh(new THREE.BoxGeometry(0.14, 0.04, 0.14), mat(0xeeeeee), body);
+mesh(new THREE.SphereGeometry(0.025), mat(0x00ffff, 1), body, 0, 0, -0.08); // neus
+const rotors = [[-1,-1],[1,-1],[-1,1],[1,1]].map(([x, z]) => {
+  mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.03), mat(0x222222), body, x * 0.1, 0.02, z * 0.1);
+  mesh(new THREE.TorusGeometry(0.065, 0.006, 6, 24), mat(0x00ffff, 1), body, x * 0.1, 0.035, z * 0.1).rotation.x = Math.PI / 2;
+  return mesh(new THREE.BoxGeometry(0.11, 0.004, 0.012), mat(0xffffff, 0.6), body, x * 0.1, 0.038, z * 0.1);
+});
+
+// Startplatform, schaduw en doelpunt
+const GROUND = 0.06;
+const start = new THREE.Vector3(0, GROUND, -1);
+drone.position.copy(start);
+mesh(new THREE.RingGeometry(0.18, 0.22, 32), mat(0xffffff, 1), scene, 0, 0.005, -1).rotation.x = -Math.PI / 2;
+const shadow = mesh(new THREE.CircleGeometry(0.12, 24), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.5 }), scene);
+shadow.rotation.x = -Math.PI / 2;
+const marker = mesh(new THREE.SphereGeometry(0.03), new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true }), scene);
+marker.visible = false;
+
+// Tekstbord
+const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 128;
+const tex = new THREE.CanvasTexture(canvas);
+const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex }));
+sign.scale.set(1.2, 0.15, 1); sign.position.set(0, 1.7, -1.8); scene.add(sign);
+let text = '';
+function say(t) {
+  if (t === text) return; text = t;
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#05070f'; c.fillRect(0, 0, 1024, 128);
+  c.fillStyle = '#4ff'; c.font = 'bold 48px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText(t, 512, 64); tex.needsUpdate = true;
+}
+
+// Invoer: knijpen (hand) of trigger (controller)
+const hands = [0, 1].map(i => {
+  const c = renderer.xr.getController(i); scene.add(c);
+  c.userData.pinch = false;
+  c.addEventListener('selectstart', () => c.userData.pinch = true);
+  c.addEventListener('selectend', () => c.userData.pinch = false);
+  c.addEventListener('disconnected', () => c.userData.pinch = false);
+  return c;
+});
+
+let state = 'ground', hold = 0, mustRelease = false, active = null;
+const target = new THREE.Vector3(), head = new THREE.Vector3(), hand = new THREE.Vector3(), step = new THREE.Vector3();
+const clock = new THREE.Clock();
+
+renderer.xr.addEventListener('sessionstart', () => {
+  state = 'ground'; hold = 0; mustRelease = false; active = null;
+  drone.position.copy(start); target.copy(start); hands.forEach(h => h.userData.pinch = false);
+});
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const pinching = hands.filter(h => h.userData.pinch);
+  if (!pinching.length) mustRelease = false;
+  if (!pinching.includes(active)) active = pinching[0] || null;
+
+  hold = pinching.length === 2 && state === 'fly' ? hold + dt : 0;
+  if (hold > 1) { state = 'landing'; target.set(drone.position.x, GROUND, drone.position.z); mustRelease = true; }
+
+  if (state === 'ground' && active && !mustRelease) {
+    state = 'fly'; target.set(drone.position.x, 1.1, drone.position.z); mustRelease = true;
+  }
+
+  marker.visible = false;
+  if (state === 'fly' && active && !mustRelease && pinching.length === 1) {
+    // Kleine handbeweging = grote dronebeweging
+    camera.getWorldPosition(head); active.getWorldPosition(hand);
+    target.copy(hand).sub(head).multiplyScalar(3.5).add(head);
+    target.y = THREE.MathUtils.clamp(target.y, 0.2, 2.2);
+    step.set(target.x - start.x, 0, target.z - start.z).clampLength(0, 2.5);
+    target.x = start.x + step.x; target.z = start.z + step.z;
+    marker.position.copy(target); marker.visible = true;
+  }
+
+  // Rustig en begrensd vliegen
+  step.copy(target).sub(drone.position).multiplyScalar(Math.min(1, 2.5 * dt)).clampLength(0, 1.2 * dt);
+  if (state !== 'ground') drone.position.add(step);
+  const tilt = dt > 0 ? 0.25 / dt : 0;
+  body.rotation.z += (-step.x * tilt - body.rotation.z) * 0.1;
+  body.rotation.x += (step.z * tilt - body.rotation.x) * 0.1;
+
+  if (state === 'landing' && drone.position.y < GROUND + 0.02) { state = 'ground'; drone.position.y = GROUND; }
+  if (state !== 'ground') rotors.forEach((r, i) => r.rotation.y += dt * (i % 2 ? 40 : -40));
+  shadow.position.set(drone.position.x, 0.004, drone.position.z);
+
+  say(state === 'ground' ? 'Knijp om op te stijgen' : state === 'landing' ? 'Landen...' :
+      hold > 0 ? 'Blijf knijpen om te landen' : 'Knijp en beweeg om te sturen');
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
